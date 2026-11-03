@@ -271,6 +271,10 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
     else:
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+    tl.assume(stride_wn > 0)
+    tl.assume(stride_am > 0)
+    tl.assume(stride_cm > 0)
+    tl.assume(N > 0)
     e = tl.load(EXPERT_IDS + pid_m)
     if e >= E:
         return
@@ -286,6 +290,7 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
     offs_k = tl.arange(0, BLOCK_K)
     a_ptrs = A + src[:, None].to(tl.int64) * stride_am + offs_k[None, :]
     w_ptrs = W + e.to(tl.int64) * N * stride_wn + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk
+    ch_scale = tl.load(SCALE + e.to(tl.int64) * N + offs_n, mask=n_ok, other=0.0)
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k0 in range(0, K, BLOCK_K):
         if EVEN_K:
@@ -301,7 +306,7 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
         acc += tl.dot(a.to(tl.float16), tl.trans(w.to(tl.float16)))
         a_ptrs += BLOCK_K
         w_ptrs += BLOCK_K * stride_wk
-    acc = acc * tl.load(SCALE + e.to(tl.int64) * N + offs_n, mask=n_ok, other=0.0)[None, :]
+    acc = acc * ch_scale[None, :]
     c_ptrs = C + rows[:, None] * stride_cm + offs_n[None, :]
     tl.store(c_ptrs, acc.to(tl.bfloat16), mask=valid[:, None] & n_ok[None, :])
 
@@ -314,7 +319,7 @@ _W8_BASE = [
 _W8_CONFIGS = [triton.Config({"BLOCK_N": bn, "BLOCK_K": bk, "SWAP": sw}, num_stages=st, num_warps=wp)
                for (bn, bk, st, wp) in _W8_BASE for sw in (False, True)]
 
-_moe_w8_tuned = triton.autotune(configs=_W8_CONFIGS, key=["N", "K", "BLOCK_M", "ROWS_FROM_TOKENS"])(_moe_w8_kernel)
+_moe_w8_tuned = triton.autotune(configs=_W8_CONFIGS, key=["M", "N", "K", "BLOCK_M", "ROWS_FROM_TOKENS"])(_moe_w8_kernel)
 
 
 def moe_gemm(a: torch.Tensor, tok: torch.Tensor | None, w: torch.Tensor, sorted_ids: torch.Tensor,
