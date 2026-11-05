@@ -271,6 +271,10 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
     else:
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+    tl.assume(stride_wn > 0)
+    tl.assume(stride_am > 0)
+    tl.assume(stride_cm > 0)
+    tl.assume(N > 0)
     e = tl.load(EXPERT_IDS + pid_m)
     if e >= E:
         return
@@ -286,6 +290,7 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
     offs_k = tl.arange(0, BLOCK_K)
     a_ptrs = A + src[:, None].to(tl.int64) * stride_am + offs_k[None, :]
     w_ptrs = W + e.to(tl.int64) * N * stride_wn + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk
+    ch_scale = tl.load(SCALE + e.to(tl.int64) * N + offs_n, mask=n_ok, other=0.0)
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k0 in range(0, K, BLOCK_K):
         if EVEN_K:
@@ -301,7 +306,7 @@ def _moe_w8_kernel(A, TOK, W, SCALE, C, SORTED, EXPERT_IDS, M, N, K,
         acc += tl.dot(a.to(tl.float16), tl.trans(w.to(tl.float16)))
         a_ptrs += BLOCK_K
         w_ptrs += BLOCK_K * stride_wk
-    acc = acc * tl.load(SCALE + e.to(tl.int64) * N + offs_n, mask=n_ok, other=0.0)[None, :]
+    acc = acc * ch_scale[None, :]
     c_ptrs = C + rows[:, None] * stride_cm + offs_n[None, :]
     tl.store(c_ptrs, acc.to(tl.bfloat16), mask=valid[:, None] & n_ok[None, :])
 
@@ -314,7 +319,57 @@ _W8_BASE = [
 _W8_CONFIGS = [triton.Config({"BLOCK_N": bn, "BLOCK_K": bk, "SWAP": sw}, num_stages=st, num_warps=wp)
                for (bn, bk, st, wp) in _W8_BASE for sw in (False, True)]
 
-_moe_w8_tuned = triton.autotune(configs=_W8_CONFIGS, key=["N", "K", "BLOCK_M", "ROWS_FROM_TOKENS"])(_moe_w8_kernel)
+# FROZEN-AUTOTUNE: the configs this program's autotune chose, as a table (no tuning at run time)
+def _frozen_key(arg_names, keys, args, kwargs):
+    """What an autotuner keys on, by argument name: its `key` args, then every tensor arg's dtype."""
+    named = dict(zip(arg_names, args))
+    named.update((k, v) for k, v in kwargs.items() if k in arg_names)
+    vals = [named[k] for k in keys if k in named] + [str(v.dtype) for v in named.values() if hasattr(v, "dtype")]
+    return [v if v is None or isinstance(v, (bool, int, float, str)) else str(v) for v in vals]
+
+
+def _frozen_pick(table, key):
+    """The launch config tuned for `key`, else for the nearest tuned key."""
+    def num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    def rank(row):
+        k = row[0]
+        if len(k) != len(key):
+            return (2, 1, 0.0)
+        pairs = list(zip(k, key))
+        same = all(a == b for a, b in pairs if not (num(a) and num(b)))
+        above = all(a >= b for a, b in pairs if num(a) and num(b))
+        far = sum(abs(a - b) / max(abs(a), abs(b), 1) for a, b in pairs if num(a) and num(b))
+        return (0 if same else 1, 0 if above else 1, far)
+    return min(table, key=rank)[1]
+
+
+class _FrozenTune:
+    """A Triton kernel launched with the config its autotuner chose for the nearest tuned key; it never tunes."""
+
+    def __init__(self, fn, keys, table):
+        self.fn, self.keys, self.table, self.arg_names, self.picked = fn, keys, table, fn.arg_names, {}
+
+    def __getitem__(self, grid):
+        def launch(*args, **kwargs):
+            key = tuple(_frozen_key(self.arg_names, self.keys, args, kwargs))
+            if key not in self.picked:           # each key ranked once, as Triton caches its choice per key
+                self.picked[key] = _frozen_pick(self.table, list(key))
+            return self.fn[grid](*args, **kwargs, **self.picked[key])
+        return launch
+
+
+_moe_w8_tuned = _FrozenTune(_moe_w8_kernel, ['M', 'N', 'K', 'BLOCK_M', 'ROWS_FROM_TOKENS'], [
+    ([512, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': False, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([96, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': False, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([104, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': True, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([392, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': False, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([88, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 128, 'SWAP': True, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 4}),
+    ([384, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': True, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([400, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': True, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+    ([408, 1536, 2048, 16, True, 'torch.bfloat16', 'torch.int32', 'torch.float8_e4m3fn', 'torch.float32', 'torch.bfloat16', 'torch.int32', 'torch.int32'], {'BLOCK_N': 128, 'BLOCK_K': 256, 'SWAP': False, 'num_warps': 4, 'num_ctas': 1, 'num_stages': 3}),
+])
 
 
 def moe_gemm(a: torch.Tensor, tok: torch.Tensor | None, w: torch.Tensor, sorted_ids: torch.Tensor,
