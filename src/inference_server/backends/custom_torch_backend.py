@@ -1003,7 +1003,9 @@ class CustomTorchBackend(InferenceBackend):
         """Whether a packed prefill forward can replay the piecewise graphs (the eager path's kernels, graphed)."""
         from inference_server.backends import prefill_graphs
         from inference_server.models import qwen3_moe, region_capture, stations
-        if not (prefill_graphs.ENABLED and self.device.type == "cuda" and self.packed_prefill and decode is None
+        from inference_server.models.paged_kv_cache import BatchedDecodeState
+        if not (prefill_graphs.ENABLED and self.device.type == "cuda" and self.packed_prefill
+                and (decode is None or isinstance(decode[0], BatchedDecodeState))   # decode rows: 1-token packed rows
                 and fused.ENABLED and qwen3_moe.PREFILL_ATTN == "flashinfer"
                 and hasattr(self.model.model.layers[0].self_attn, "qkv_weight")):
             return False
@@ -1011,11 +1013,12 @@ class CustomTorchBackend(InferenceBackend):
         return not stations._overrides_of(stations.PREFILL) and not (cap is not None and cap.prefill)
 
     def _piecewise(self, n_tok: int, decode):
-        """(graphs, the bucket's set) for a packed prefill of `n_tok` tokens, or None (the eager forward)."""
+        """(graphs, the bucket's set) for a packed prefill of `n_tok` tokens (plus `decode`'s rows, one token each),
+        or None (the eager forward)."""
         from inference_server.backends import prefill_graphs
         if n_tok <= PREFILL_AS_DECODE_TOKENS or not self._piecewise_ok(decode):
             return None
-        N = prefill_graphs.PrefillGraphs.bucket(n_tok)
+        N = prefill_graphs.PrefillGraphs.bucket(n_tok + (decode[0].n_rows if decode is not None else 0))
         if N is None:
             return None
         if self._pw is None:
