@@ -187,9 +187,8 @@ MOE_KERNEL_MAX_ROWS = int(os.environ.get("CUSTOM_BACKEND_MOE_KERNEL_ROWS", "4096
 
 
 # From this many pairs the Triton GEMMs take fp8 activations too (W8A8 on the tensor cores, per-token scales: the same
-# quantization as the torch prefill path); below it the activations stay bf16 (decode at small batch is bound by the
-# weight stream, and bf16 rows are the cheaper tile there: see the table above).
-MOE_A8_MIN_PAIRS = int(os.environ.get("CUSTOM_BACKEND_MOE_A8_PAIRS", "2048"))
+# quantization as the torch prefill path); 0: at every decode size.
+MOE_A8_MIN_PAIRS = int(os.environ.get("CUSTOM_BACKEND_MOE_A8_PAIRS", "0"))
 
 
 def moe_block_m(pairs: int) -> int:
