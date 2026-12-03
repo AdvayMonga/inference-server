@@ -1,7 +1,8 @@
 """CAPTURE_REGION=first:last records, during decode steps (prefill waves for a "p_" stretch), what that stretch of the stations (models/stations.py)
 reads and writes, in the layout of BlameGraph's lab/capture.py: one JSON line per layer call in
-<CAPTURE_REGION_DIR>/calls.jsonl, and the first call per (layer, shape signature) whole in samples/<n>.pt as
-{"reads": {name: tensor}, "writes": {name: tensor}} on the CPU. Weights are named and described, never saved. A
+<CAPTURE_REGION_DIR>/calls.jsonl, and per (layer, shape signature) its first call and up to `LATER` more, `EVERY`
+calls of that signature apart, whole in samples/<n>.pt as {"reads": {name: tensor}, "writes": {name: tensor}} on the
+CPU. Weights are named and described, never saved. A
 sample's K/V pool is only the blocks the step touches, renumbered in the order of its `kv_blocks` (their ids in the
 real pool), its block tables renumbered to match. CAPTURE_REGION_LAYERS=0,23,47 limits the layers. Reads tensors
 back, so it is for a capture run; graph replays and megakernel steps run no stations, so a capture needs
@@ -25,6 +26,8 @@ SAMPLE_BYTES = 256 * 2**20       # a call whose reads and writes are larger is l
 SAMPLES_BYTES = 16 * 2**30       # all of a capture's samples together
 SPREAD_BYTES = 32 * 2**20        # a sample this large is kept only every SPREAD_CALLS calls
 SPREAD_CALLS = 32
+LATER = 4                        # samples per signature after its first
+EVERY = 32                       # calls of a signature between its samples
 KV = ("k_cache", "v_cache")
 TABLES = ("block_tables", "attn_block_tables", "fi_kv_indices")
 
@@ -63,7 +66,7 @@ class Capture:
         self.inputs, _, self.outputs = stations.interface(stations.stations_of(first), first, last)
         (out / "samples").mkdir(parents=True, exist_ok=True)
         self._log = open(out / "calls.jsonl", "a", buffering=1)
-        self._seen: set[str] = set()
+        self._seen: dict[str, list[int]] = {}       # signature -> [calls, samples kept, call of the next sample]
         self._layer, self._call, self._sample, self._blocks = 0, None, None, None
         self._bytes, self._calls, self._last_big, self._saved = 0, 0, -SPREAD_CALLS, 0
 
@@ -90,8 +93,9 @@ class Capture:
         sig = json.dumps([self._layer] + [[n, d.get("shape"), d.get("dtype"), d.get("value")]
                                           for n, d in call["reads"].items()])
         self._sig = sig
-        if sig not in self._seen:
-            self._seen.add(sig)
+        seen = self._seen.setdefault(sig, [0, 0, 0])
+        seen[0] += 1
+        if seen[1] <= LATER and seen[0] > seen[2]:
             self._blocks = _touched(c) if any(k in reads for k in KV) else None
             self._sample = {"reads": self._cpu(reads)}
             if self._blocks is not None:
@@ -118,9 +122,10 @@ class Capture:
                 self._call["sample"] = name
                 self._bytes += size
                 self._last_big = self._calls if big else self._last_big
+                seen = self._seen[self._sig]
+                seen[1], seen[2] = seen[1] + 1, seen[0] + EVERY - 1
             else:
-                self._call["sample_skipped_bytes"] = size
-                self._seen.discard(self._sig)        # its shape may be sampled at a later call
+                self._call["sample_skipped_bytes"] = size     # its signature may be sampled at a later call
         self._log.write(json.dumps(self._call) + "\n")
         self._call = self._sample = None
         return {}

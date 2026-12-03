@@ -135,3 +135,15 @@ def test_a_capture_keeps_its_samples_to_a_budget_and_spreads_large_ones(tmp_path
     calls = [json.loads(x) for x in (tmp_path / "calls.jsonl").read_text().splitlines()]
     kept = [i for i, x in enumerate(calls) if x.get("sample")]
     assert kept == [0, 3, 6] and len(set(x["sample"] for x in calls if x.get("sample"))) == 3   # spread, then budget
+
+
+def test_a_capture_samples_a_signature_first_then_every_few_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(region_capture, "LATER", 2)
+    monkeypatch.setattr(region_capture, "EVERY", 3)
+    cap = region_capture.Capture("router", "router", None, tmp_path)
+    for _ in range(12):                              # one signature, 12 calls
+        c = {"n": torch.zeros(4, 1, 8), "w.router": torch.zeros(1, 1)}
+        cap._before(c)
+        cap._after({**c, "logits": torch.zeros(4, 1)})
+    calls = [json.loads(x) for x in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert [i for i, x in enumerate(calls) if x.get("sample")] == [0, 3, 6]
