@@ -269,7 +269,7 @@ def applies(model, h: torch.Tensor, paged_ctx) -> bool:
 def forward(model, h: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, paged_ctx) -> torch.Tensor:
     """Every layer of `model` (a Qwen3MoeModel) through the resolved plan; the residual stream out."""
     step = {"cos": cos, "sin": sin, "cfg": layer_config(model), **paged_ctx.step_inputs()}
-    steps = plan()
+    steps = plan_b() if VARIANT == "b" else plan()
     cap = region_capture.active()
     for i, layer in enumerate(model.layers):
         pool = paged_ctx.pools[i]
@@ -382,6 +382,18 @@ def plan() -> tuple[tuple[str, str, Callable[[dict], dict]], ...]:
     """DECODE with the overrides of models/regions/, resolved at the first decode forward (the warmup before CUDA
     graphs are captured, so graphs bake it in) and never again."""
     return resolve(DECODE, _overrides_of(DECODE))
+
+
+VARIANT = "a"         # the decode plan `forward` runs: "a" `plan()`, "b" `plan_b()` (step A/B, inference_server/step_ab.py)
+
+
+@functools.lru_cache(maxsize=None)
+def plan_b() -> tuple[tuple[str, str, Callable[[dict], dict]], ...]:
+    """DECODE with the overrides of models/regions/ and then STEP_AB_OVERRIDE's, which replace any of the same
+    stretch."""
+    import os
+    from inference_server import step_ab
+    return resolve(DECODE, {**_overrides_of(DECODE), **step_ab.file_overrides(os.environ["STEP_AB_OVERRIDE"])})
 
 
 @functools.lru_cache(maxsize=None)

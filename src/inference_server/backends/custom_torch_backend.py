@@ -529,6 +529,10 @@ class CustomTorchBackend(InferenceBackend):
             os.environ.get("CUSTOM_BACKEND_COMPILE", "0") == "1"      # MoE included since 2026-10-17 (an A/B)
         self._graph_buckets = _decode_buckets(self._graph_max_rows, coarse=self._compile_on)
         self._graphs: dict[int, dict] = {}   # bucket -> captured graph + its static buffers
+        # Step A/B (inference_server/step_ab.py): a second graph set on the "b" plan, decode steps alternating.
+        from inference_server import step_ab
+        self._ab = step_ab.Timer(os.environ["STEP_AB_LOG"]) if self._graph_on and step_ab.enabled() else None
+        self._graphs_b: dict[int, dict] = {}
         self._scratch = None                 # the padding block id, shared by every bucket (every pool)
 
         # torch.compile the DECODE forward only (Inductor fuses the ~50% element-wise/norm/RoPE
@@ -1311,6 +1315,19 @@ class CustomTorchBackend(InferenceBackend):
         # and pays its own Inductor compile, so this scales with len(buckets).
         print(f"[graphs] captured {len(self._graphs)} decode graphs {sorted(self._graphs)} "
               f"in {time.perf_counter() - t0:.1f}s", flush=True)
+        if self._ab is not None and self._graph_on:
+            from inference_server.models import stations
+            own, self._graphs = self._graphs, {}
+            stations.VARIANT = "b"
+            try:
+                for bucket in sorted(self._graph_buckets, reverse=True):
+                    self._capture_graph(bucket)
+            finally:
+                stations.VARIANT = "a"
+                self._graphs_b, self._graphs = self._graphs, own
+            if not self._graph_on:
+                raise RuntimeError("step A/B: the STEP_AB_OVERRIDE plan's decode graphs failed to capture")
+            print(f"[graphs] step A/B: captured {len(self._graphs_b)} decode graphs on the override's plan", flush=True)
 
     def _decode_bucket(self, n: int) -> int:
         """Smallest captured bucket >= n rows."""
@@ -1343,10 +1360,14 @@ class CustomTorchBackend(InferenceBackend):
         so its scatter/kernel run on the fresh values — no per-op dispatch. `new`, `seq_next`: as
         fused.stage_decode's (a block allocated this step; the lengths after it)."""
         n = state.n_rows
-        g = self._graphs[bucket]
+        v = self._ab.next_variant() if self._ab is not None else "a"
+        g = (self._graphs_b if v == "b" else self._graphs)[bucket]
         fused.stage_decode(g, current_tokens, position_ids, state.seq_lens, state.bt, n, self._scratch,
                            new=(new.blk, new.col) if new is not None else None, seq_next=seq_next)
-        g["graph"].replay()
+        if self._ab is not None:
+            self._ab.timed(v, bucket, n, g["graph"].replay)
+        else:
+            g["graph"].replay()
         return g["out"][:n]
 
     def _capture_prefill_graph(self, bucket: int, tiled: bool | None = None) -> None:
