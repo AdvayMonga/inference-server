@@ -328,3 +328,45 @@ def test_reference_gemm_takes_fp8_weights():
     deq = w8.float() * scale[..., None]
     plain = stations._ref_moe_gemm(a, tok, deq, sorted_ids, expert_ids, T * k)
     assert torch.equal(got, plain)
+
+
+def test_step_ab_alternates_in_blocks():
+    from inference_server import step_ab
+    got = "".join(step_ab.variant(i) for i in range(4 * step_ab.BLOCK))
+    assert got == "".join(v * step_ab.BLOCK for v in step_ab.ORDER)
+
+
+REGION_FILE = '''
+from inference_server.models import stations as _st
+CALLS = []
+
+
+def _run(c):
+    CALLS.append(1)
+    names = [s.name for s in _st.DECODE]
+    c, out = dict(c), {}
+    for s in _st.DECODE[names.index("router"):names.index("residual") + 1]:
+        w = s.fn(c)
+        c.update(w)
+        out.update(w)
+    return out
+
+
+OVERRIDES = {("router", "residual"): _run}
+'''
+
+
+def test_step_ab_b_plan_runs_the_region_file(model, torch_kernels, monkeypatch, tmp_path):
+    f = tmp_path / "candidate.py"
+    f.write_text(REGION_FILE)
+    monkeypatch.setenv("STEP_AB_OVERRIDE", str(f))
+    stations.plan_b.cache_clear()
+    with torch.no_grad():
+        h, cos, sin, ctx, _, _ = _decode_case(model)
+        want = stations.forward(model.model, h, cos, sin, ctx)
+        h, cos, sin, ctx, _, _ = _decode_case(model)
+        monkeypatch.setattr(stations, "VARIANT", "b")
+        got = stations.forward(model.model, h, cos, sin, ctx)
+    stations.plan_b.cache_clear()
+    assert len(sys.modules["inference_server.models.regions._step_ab"].CALLS) == len(model.model.layers)
+    assert torch.equal(got, want)
