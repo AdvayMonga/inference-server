@@ -21,7 +21,7 @@ from pathlib import Path
 import torch
 
 SMALL_INT = 4096                 # 1-D integer tensors up to this many elements are logged by value
-SAMPLE_BYTES = 256 * 2**20       # a call whose reads and writes are larger is logged, not sampled
+SAMPLE_BYTES = 2 * 2**30          # a call whose reads and writes are larger is logged, not sampled
 SAMPLES_BYTES = 16 * 2**30       # all of a capture's samples together
 SPREAD_BYTES = 32 * 2**20        # a sample this large is kept only every SPREAD_CALLS calls
 SPREAD_CALLS = 32
