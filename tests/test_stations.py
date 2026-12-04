@@ -162,8 +162,11 @@ def test_override_contract_is_checked():
             {**kv, "cfg": None})
 
 
-def test_no_overrides_shipped():
-    assert stations.overrides() == {} and stations.plan() == tuple((s.name, s.name, s.fn) for s in stations.DECODE)
+def test_shipped_overrides():
+    import pkgutil
+    from inference_server.models import regions
+    assert sorted(m.name for m in pkgutil.iter_modules(regions.__path__)) == ["router_residual"]
+    assert stations.plan() == tuple((s.name, s.name, s.fn) for s in stations.DECODE)
 
 
 def test_functional_stations_do_not_mutate(model, torch_kernels):

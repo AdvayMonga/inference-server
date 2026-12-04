@@ -21,7 +21,7 @@ def _package(tmp_path, name, modules):
 
 
 def test_step_override_found_once(tmp_path):
-    assert mk.step_override() is None                          # the engine ships none
+    assert mk.step_override(_package(tmp_path, "regions_none", {"a": "OVERRIDES = {}\n"})) is None
     pkg = _package(tmp_path, "regions_one", {"a": "OVERRIDES = {}\n", "b": "def STEP(*a):\n    return 'b'\n"})
     assert mk.step_override(pkg)() == "b"
     pkg = _package(tmp_path, "regions_two", {"a": "STEP = 1\n", "b": "STEP = 2\n"})
