@@ -48,6 +48,17 @@ def tiny_qwen3_moe_dir(tmp_path_factory):
     PreTrainedTokenizerFast(tokenizer_object=tk).save_pretrained(d)
     return str(d)
 
+@pytest.fixture(autouse=True)
+def own_plan(monkeypatch):
+    """The stations' own plans: the shipped region overrides (models/regions/) need CUDA and are measured on a GPU."""
+    from inference_server.models import stations
+    monkeypatch.setattr(stations, "overrides", lambda package="": {})
+    for f in (stations.plan, stations.plan_b, stations.plan_prefill):
+        f.cache_clear()
+    yield
+    for f in (stations.plan, stations.plan_b, stations.plan_prefill):
+        getattr(f, "cache_clear", lambda: None)()          # a test may have replaced one
+
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "heavy: loads a real model (GBs of RAM); run alone")
