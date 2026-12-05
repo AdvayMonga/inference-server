@@ -531,7 +531,7 @@ class CustomTorchBackend(InferenceBackend):
         self._graphs: dict[int, dict] = {}   # bucket -> captured graph + its static buffers
         # Step A/B (inference_server/step_ab.py): a second graph set on the "b" plan, decode steps alternating.
         from inference_server import step_ab
-        self._ab = step_ab.Timer(os.environ["STEP_AB_LOG"]) if self._graph_on and step_ab.enabled() else None
+        self._ab = step_ab.Timer(os.environ["STEP_AB_LOG"], int(os.environ.get("STEP_AB_REPLAY", "0"))) if self._graph_on and step_ab.enabled() else None
         self._graphs_b: dict[int, dict] = {}
         self._scratch = None                 # the padding block id, shared by every bucket (every pool)
 
@@ -1365,6 +1365,8 @@ class CustomTorchBackend(InferenceBackend):
         fused.stage_decode(g, current_tokens, position_ids, state.seq_lens, state.bt, n, self._scratch,
                            new=(new.blk, new.col) if new is not None else None, seq_next=seq_next)
         if self._ab is not None:
+            if self._ab.replaying():
+                self._ab.replay(g, {"a": self._graphs[bucket], "b": self._graphs_b[bucket]}, bucket, n)
             self._ab.timed(v, bucket, n, g["graph"].replay)
         else:
             g["graph"].replay()

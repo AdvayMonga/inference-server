@@ -373,3 +373,18 @@ def test_step_ab_b_plan_runs_the_region_file(model, torch_kernels, monkeypatch, 
     stations.plan_b.cache_clear()
     assert len(sys.modules["inference_server.models.regions._step_ab"].CALLS) == len(model.model.layers)
     assert torch.equal(got, want)
+
+
+def test_step_ab_replay_runs_both_plans_on_the_staged_inputs(tmp_path, monkeypatch):
+    from inference_server import step_ab
+    t = step_ab.Timer(str(tmp_path / "log.jsonl"), every=4)
+    ran = []
+    monkeypatch.setattr(t, "_record", lambda v, b, r, fn, replayed: (fn(), ran.append((v, replayed))))
+    staged = {k: torch.full((2,), 7) for k in step_ab.STAGED}
+    graphs = {"a": {**staged, "graph": types.SimpleNamespace(replay=lambda: None)},
+              "b": {**{k: torch.zeros(2, dtype=torch.long) for k in step_ab.STAGED},
+                    "graph": types.SimpleNamespace(replay=lambda: None)}}
+    assert [t.replaying() for t.step in range(6)] == [True, False, False, False, True, False]
+    t.replay(graphs["a"], graphs, 8, 2)
+    assert all(torch.equal(graphs["b"][k], staged[k]) for k in step_ab.STAGED)
+    assert [v for v, _ in ran] == list("abba" * 2) and all(r for _, r in ran)
