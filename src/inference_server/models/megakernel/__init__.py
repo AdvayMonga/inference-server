@@ -29,7 +29,7 @@ BPS = int(os.environ.get("MEGAKERNEL_BPS", "1"))        # blocks per SM where th
 NST = int(os.environ.get("MEGAKERNEL_NST", "3"))        # ring stages (3 x 32 KB, 4 x 24 KB, 6 x 16 KB, 12 x 8 KB)
 CHUNK = int(os.environ.get("MEGAKERNEL_CHUNK", "128"))  # attention positions per item (256 -> 128, 2026-10-25)
 PRIME = os.environ.get("MEGAKERNEL_PRIME", "1") == "1"  # a phase's first ring stages issued before its barrier
-# Defaults from the 2026-10-25 lab A/B (researcher-20261025-151422-487eb4 vs the control researcher-20261025-144137-53382d):
+# Defaults from the 2026-10-25 A/B:
 # 16 warps, pre-issued stages and 128-position chunks cut the B=1 step 3.67 -> 3.58 ms (ctx 37), 4.22 -> 3.90 (ctx 2000)
 # and single_stream TPOT p50 4.33 -> 4.10 ms.
 THREADS = int(os.environ.get("MEGAKERNEL_THREADS", "512"))   # 256 or 512 threads a block (8 or 16 warps)
@@ -116,7 +116,7 @@ class Model:
         self.n_layers = len(m.layers)
         self._keep: list[torch.Tensor] = []                  # tensors the table points to that the model does not own
         self._rows: list[list[int]] = []
-        self.weights: dict = {}                              # what a STEP override gets, BlameGraph kernels/step.py's names
+        self.weights: dict = {}                              # what a STEP override gets
         for layer in m.layers:
             attn, mlp, ex = layer.self_attn, layer.mlp, layer.mlp.experts
             assert hasattr(attn, "qkv_weight"), "fuse_qkv() first"

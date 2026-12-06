@@ -1,8 +1,7 @@
 # inference-server
 
 A single-GPU LLM inference system on PyTorch, Triton and CUDA. It serves
-Qwen3-30B-A3B behind an OpenAI-compatible API. It is measured and tuned in
-[BlameGraph](https://github.com/AdvayMonga/BlameGraph).
+Qwen3-30B-A3B behind an OpenAI-compatible API.
 
 - Continuous batching with mixed prefill/decode steps and async decode
 - Paged KV cache with a radix-tree prefix cache

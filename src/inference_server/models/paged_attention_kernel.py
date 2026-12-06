@@ -387,7 +387,7 @@ def paged_decode_attention(
     bs = k_pool.shape[2]
 
     # GQA-packed split-K: one program per (sequence, KV head, split) serves all GROUP query heads from each K/V load.
-    # Found by the layer-1 loop (BlameGraph kernels/evolve, 2026-10-14) and validated for head dim <= 128 only; wider
+    # Found by a kernel search (2026-10-14) and validated for head dim <= 128 only; wider
     # heads keep the tuned launch table below.
     if (D & (D - 1)) == 0 and 16 <= D <= 128 and (bs & (bs - 1)) == 0 and k_pool.dtype in (
             torch.float16, torch.bfloat16, torch.float8_e4m3fn) and q.dtype in (torch.float16, torch.bfloat16):

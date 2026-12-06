@@ -63,7 +63,7 @@ def own_plan(monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line("markers", "heavy: loads a real model (GBs of RAM); run alone")
     config.addinivalue_line(
-        "markers", "needs_host: needs what the environment's jail forbids (git, sockets); its test tool skips it, CI runs it")
+        "markers", "needs_host: needs what a jail forbids (git, sockets); a jailed run skips it, CI runs it")
 
 
 def pytest_collection_modifyitems(config, items):
