@@ -1,5 +1,5 @@
 """CAPTURE_REGION=first:last records, during decode steps (prefill waves for a "p_" stretch), what that stretch of the stations (models/stations.py)
-reads and writes, in the layout of BlameGraph's lab/capture.py: one JSON line per layer call in
+reads and writes: one JSON line per layer call in
 <CAPTURE_REGION_DIR>/calls.jsonl, and the first call per (layer, shape signature) whole in samples/<n>.pt as
 {"reads": {name: tensor}, "writes": {name: tensor}} on the CPU. Weights are named and described, never saved. A
 sample's K/V pool is only the blocks the step touches, renumbered in the order of its `kv_blocks` (their ids in the

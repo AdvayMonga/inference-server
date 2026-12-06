@@ -5,7 +5,7 @@
   Plans are hypotheses; the vision changes as we learn.
 - If something written conflicts with what I said recently, follow me and flag the stale source.
   Don't quote old plans back at me as a reason not to change course.
-- Exception: measured findings (BlameGraph `RUNS.md` and its ledger) stand until re-measured. If a new
+- Exception: measured findings stand until re-measured. If a new
   direction runs into one, raise it once, then do what I decide.
 
 ## How we discuss
@@ -28,27 +28,21 @@
 - Harness is code and strict: sandbox, grader, measurement protocol, output equivalence,
   hidden held-out data, budgets. It defines what counts as a win and keeps it honest.
 - Strategy is not harness. The loop gets facts only — the raw ledger, its measurements, the limits
-  it is judged against — never heuristics or advice, in prompts or anywhere (BlameGraph, 2026-10-06),
+  it is judged against — never heuristics or advice, in prompts or anywhere (2026-10-06),
   and there is no knowledge base of beliefs, hand-written or the agent's (2026-10-09). Only
   integrity failures (gaming, escaping) become hard rules; a bad idea is what the lab is for.
 - When we design the harness, flag anything that drifts from referee into strategy.
 
-## This repo is the engine; the environment is BlameGraph
+## This repo is the engine
 - This repo holds only the engine and its stack: `src/inference_server/`, its tests,
   and engine tools in `scripts/` (Triton launch tuning, CUDA parity checks, smoke). The agent's workspace is
   exported from here; it may write `src/inference_server/` and add `tests/test_*.py`, nothing else.
-- Everything that runs, measures or judges the engine lives in github.com/AdvayMonga/BlameGraph (split
-  2026-10-06; tag `archive/pre-split` here holds the combined tree): the lab (session loop, agent, tools,
-  ledger, workspace, sandbox/grader, budget), the GPU VMs (`python -m lab.vm`, Verda/Nebius/Crusoe), the
-  workload corpus, `knowledge/`, load regimes, the correctness gate, canaries and the referee. It finds this
-  repo via `LAB_ENGINE_REPO` (default `../inference-server`) and runs its code with `.venv/bin/python`.
 - `/v1/completions` accepts token-id prompts and vLLM's `prompt_logprobs: k` (teacher-forced scoring via
-  `CustomTorchBackend.score_logprobs`), the output-equivalence surface the environment uses.
+  `CustomTorchBackend.score_logprobs`), the output-equivalence surface.
 - Both routes take vLLM's benchmark fields `ignore_eos` (the row runs past its stop token to `max_tokens`,
   `ScheduledRequest.ignore_eos`) and `skip_special_tokens` (False keeps special tokens in the text), so a load
   client can fix each answer's length and still re-count its tokens from the text.
-- Serving on the H200 (short tier, BlameGraph ledger runs `manual-20261020/21/24` and the `researcher-2026102[456]-*` lab
-  A/Bs): single_stream TPOT p99 3.63 ms, p50 3.36 (2026-10-26), saturated 9-10.4 req/s, long_prompt 80, short_prompt_long_output 22.5 (24.1
+- Serving on the H200 (short tier): single_stream TPOT p99 3.63 ms, p50 3.36 (2026-10-26), saturated 9-10.4 req/s, long_prompt 80, short_prompt_long_output 22.5 (24.1
   at 2,048 rows), bursty 256x at TPOT p99 19.8 ms; vLLM 0.32 on the same corpus 4.10 / 5.47 / 80 / 22.5 / 256x at
   22 ms. Defaults: the
   backend and scheduler in a child process (`ENGINE_PROCESS`, `engine_process.py`), 1,024 rows (`MAX_BATCH_SIZE`),
@@ -73,9 +67,9 @@
   prefill-as-decode mechanism, K/V written causally), the longest agreeing prefix is kept; `stats()` reports
   spec_steps / spec_drafted / spec_tokens. Output-identical to plain greedy decode (tests/test_spec_decode.py).
 - Launch profiles (2026-10-14): `src/inference_server/profiles.toml` holds `[general]` plus optional tables named after
-  BlameGraph's regimes; `profiles.py` writes `[general]` and the table named by `ENGINE_PROFILE` into the env before
-  `config.py` loads settings, so a profile overrides the launch env. BlameGraph serves a regime with its own table in
-  its own launch and gates that config with its own equiv. Ships empty: one config for everything.
+  load regimes; `profiles.py` writes `[general]` and the table named by `ENGINE_PROFILE` into the env before
+  `config.py` loads settings, so a profile overrides the launch env.
+  Ships empty: one config for everything.
 - The decode megakernel as an instruction interpreter (`models/megakernel/framework.py` + `interp.cu`): one persistent
   kernel whose blocks each run a queue of instructions ordered by dependency counters (no grid barriers inside the
   step), same inputs and outputs as `megakernel.decode_step`. A program = a schedule (Python, built at load for batch
@@ -85,8 +79,7 @@
   program to `Framework`. Taken only where the routing table names the path `"framework"`; not yet compiled or
   measured on a GPU (`tests/test_megakernel_framework.py`, MEGAKERNEL_TEST=1; schedules: `test_megakernel_schedule.py`).
 - Whole-step override (the kernel layer's `region:embed:argmax` winner): a module of `models/regions/` may define
-  `STEP(tokens, pos, bt, k_pools, v_pools, weights) -> (logits, next)` (K/V in place; `weights` = `megakernel.Model.weights`,
-  BlameGraph kernels/step.py's names); `megakernel.decode_step` runs it in place of the extension. A framework program
+  `STEP(tokens, pos, bt, k_pools, v_pools, weights) -> (logits, next)` (K/V in place; `weights` = `megakernel.Model.weights`); `megakernel.decode_step` runs it in place of the extension. A framework program
   ships this way: `STEP = framework.step(program)`. `megakernel.source()` is decode_step.cu with common.cuh inlined.
 - Decode stations (`models/stations.py`): a CUDA decode step (fused kernels, Triton MoE path, QKV fused) runs each
   layer as 13 named stations (`DECODE`, each with the context entries it reads and writes); `models/regions/` may
@@ -97,7 +90,7 @@
   through them only while a "p_" stretch is overridden or captured (`prefill_applies`), the module path otherwise.
   CPU keeps the layer forward. `CAPTURE_REGION=first:last` (+
   `CAPTURE_REGION_DIR`, optional `CAPTURE_REGION_LAYERS`) records a stretch's real reads and writes per layer call
-  (`models/region_capture.py`, BlameGraph's `lab/capture.py` layout; graphs and the megakernel off, `CUSTOM_BACKEND_CUDA_GRAPH=0 MEGAKERNEL=0`, to see every call).
+  (`models/region_capture.py`; graphs and the megakernel off, `CUSTOM_BACKEND_CUDA_GRAPH=0 MEGAKERNEL=0`, to see every call).
 - No PyTorch built-in kernels on the CUDA hot paths (2026-10-30): every launch of the graphed decode step and the
   packed prefill forward is ours (Triton/CUDA) or a library's (cuBLAS, CUTLASS, FlashInfer). Graph inputs are staged
   by one launch (`fused.stage_decode`, `prepare_step(defer=True)`), embedding + rotary is one (`fused.embed_rope`),

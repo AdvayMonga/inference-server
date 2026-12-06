@@ -3,11 +3,9 @@
 
 The engine reads the table at model load via CUSTOM_BACKEND_LAUNCH_TABLE (models/launch_table.py)
 — never at first call, so tuning adds nothing to cold start. A key with no entry launches
-exactly as before. Why a sweep at all: BlameGraph knowledge/kb-20260905-a474d802.json.
+exactly as before.
 
-    python -m lab.vm run -- env MODEL_NAME=Qwen/Qwen3-30B-A3B MAX_BATCH_SIZE=256 \\
-        python scripts/bench/tune_triton_launch.py      # from BlameGraph: the environment's GPU VM
-    PYTHONPATH=src python scripts/bench/tune_triton_launch.py          # directly, on a CUDA box
+    PYTHONPATH=src python scripts/bench/tune_triton_launch.py          # on a CUDA box
 
 Env: MODEL_NAME (attention shapes from its config.json, no weights), MAX_BATCH_SIZE +
 CUSTOM_BACKEND_COMPILE (the engine's own decode-bucket ladder), CUSTOM_BACKEND_BLOCK_SIZE,
@@ -43,7 +41,7 @@ BLOCK_MS = (16, 32, 64)
 DECODE_TOL = checks.TOL          # paged_decode_parity's bound
 PREFILL_TOL = 1e-2               # paged_prefill_parity's bound
 MIN_GAIN = 1.05                  # a config must beat the default launch by 5% to earn an entry
-TIMING_DIR = REPO / "runs" / "timing"      # evidence; file it in BlameGraph knowledge/ if it holds
+TIMING_DIR = REPO / "runs" / "timing"      # evidence
 DEFAULT_MODEL = "Qwen/Qwen3-30B-A3B"
 
 
@@ -220,7 +218,7 @@ def run_case(case: Case, kv_lens: tuple[int, ...]) -> tuple[float, list[dict[str
 
 
 def git_sha() -> str:
-    """LAB_GIT_SHA when lab.vm shipped it (the pushed tree has no .git), else git here, else unknown."""
+    """LAB_GIT_SHA when set (a pushed tree has no .git), else git here, else unknown."""
     if os.environ.get("LAB_GIT_SHA"):
         return os.environ["LAB_GIT_SHA"]
     import subprocess

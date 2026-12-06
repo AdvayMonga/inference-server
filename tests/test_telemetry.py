@@ -231,7 +231,7 @@ async def test_arrival_is_epoch_seconds_back_dated_to_http_receipt(tmp_path):
     assert row["ttft_s"] >= 2.0 and row["total_s"] >= row["ttft_s"]
     assert row["queue_wait_s"] < 1.0                     # the queue starts at enqueue, not receipt
     assert row["replica_age_s"] < 0                      # receipt came before this scheduler existed
-    # TPOT = (E2E - TTFT) / (n - 1), exactly the environment's definition
+    # TPOT = (E2E - TTFT) / (n - 1)
     assert row["tpot_s"] == pytest.approx((row["total_s"] - row["ttft_s"]) / (row["tokens_out"] - 1))
     assert row["schema_version"] == SCHEMA_VERSION
 
