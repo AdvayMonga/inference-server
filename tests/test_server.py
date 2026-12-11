@@ -240,6 +240,9 @@ async def test_live_settings_are_off_unless_enabled_and_change_the_running_sched
     assert (await client.get("/scheduler/stats")).json()["max_batch_size"] == 4
     for bad in ({"max_batch_size": 9}, {"max_batch_size": 0}, {"max_queue_size": 5}):   # above launch, below 1, not live
         assert (await client.post("/scheduler/settings", json=bad)).status_code == 400
+    for bad in ({"max_batch_size": True}, {"max_batch_size": "2"}):                     # not read as 1 and 2
+        assert (await client.post("/scheduler/settings", json=bad)).status_code == 422
+    assert (await client.get("/scheduler/stats")).json()["max_batch_size"] == 4
     assert (await client.post("/generate", json={"text": "hi", "max_tokens": 4})).status_code == 200
 
 
