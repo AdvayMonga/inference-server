@@ -4,13 +4,14 @@ import asyncio
 import gc
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from inference_server import prometheus_metrics
 from inference_server.backends import create_backend
@@ -303,6 +304,17 @@ async def cache_stats():
 async def scheduler_stats():
     """Return scheduler depth, throughput counters, and rejection count."""
     return app.state.scheduler.stats()
+
+
+@app.post("/scheduler/settings")
+async def scheduler_settings(values: dict[str, StrictInt]):
+    """With LIVE_SETTINGS=1: set scheduler settings while serving (ContinuousBatchScheduler.LIVE); returns them."""
+    if os.environ.get("LIVE_SETTINGS") != "1":
+        raise HTTPException(status_code=404)
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, app.state.scheduler.set_live, values)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/metrics")
