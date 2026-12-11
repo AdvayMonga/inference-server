@@ -232,6 +232,17 @@ async def test_concurrent_requests_no_cross_contamination(client):
     assert len(results[1].json()["text"]) > 0
 
 
+async def test_live_settings_are_off_unless_enabled_and_change_the_running_scheduler(client, monkeypatch):
+    assert (await client.post("/scheduler/settings", json={"max_batch_size": 4})).status_code == 404
+    monkeypatch.setenv("LIVE_SETTINGS", "1")
+    r = await client.post("/scheduler/settings", json={"max_batch_size": 4, "prefill_step_tokens": 512})
+    assert r.status_code == 200 and r.json()["max_batch_size"] == 4 and r.json()["prefill_step_tokens"] == 512
+    assert (await client.get("/scheduler/stats")).json()["max_batch_size"] == 4
+    for bad in ({"max_batch_size": 9}, {"max_batch_size": 0}, {"max_queue_size": 5}):   # above launch, below 1, not live
+        assert (await client.post("/scheduler/settings", json=bad)).status_code == 400
+    assert (await client.post("/generate", json={"text": "hi", "max_tokens": 4})).status_code == 200
+
+
 def test_raise_fd_limit_lifts_the_soft_limit_to_the_hard_limit():
     import resource
     from inference_server.server import raise_fd_limit
