@@ -216,6 +216,7 @@ class ContinuousBatchScheduler(SchedulerInterface):
     # extension point: `mixed_batch` (V-B) and `disaggregated` (P/D) are future strategies that
     # reuse the same `_prefilling` phase + `prefill_chunk` primitive + `_promote_to_decode` seam.
     PREFILL_MODES = ("monolithic", "chunked", "batched", "mixed")
+    LIVE = ("max_batch_size", "prefill_step_tokens", "prefill_step_rows")     # set_live: read anew every step
 
     def __init__(self, backend: InferenceBackend, max_batch_size: int = 16,
                  max_queue_size: int = 1000,
@@ -233,7 +234,7 @@ class ContinuousBatchScheduler(SchedulerInterface):
                  telemetry: RowStore | None = None,
                  timeline: Timeline | None = None):
         self.backend = backend
-        self.max_batch_size = max_batch_size
+        self.max_batch_size = self._launch_batch_size = max_batch_size
         self.max_queue_size = max_queue_size
         # 0 means "no explicit cap"; we use a huge sentinel so checks are uniform.
         self.max_active_kv_tokens = max_active_kv_tokens if max_active_kv_tokens > 0 else 2**31
@@ -406,6 +407,17 @@ class ContinuousBatchScheduler(SchedulerInterface):
         except asyncio.CancelledError:
             request.cancelled = True
             raise
+
+    def set_live(self, values: dict) -> dict:
+        """Set LIVE settings while serving, all or none; the next step reads them. Returns every LIVE setting."""
+        for k, v in values.items():
+            if k not in self.LIVE or type(v) is not int or v < 1:
+                raise ValueError(f"{k}={v!r}: a live setting is one of {self.LIVE}, a whole number of at least 1")
+            if k == "max_batch_size" and v > self._launch_batch_size:
+                raise ValueError(f"max_batch_size={v} is above the {self._launch_batch_size} the engine launched with")
+        for k, v in values.items():
+            setattr(self, k, v)
+        return {k: getattr(self, k) for k in self.LIVE}
 
     def stats(self) -> dict:
         with self._pending_lock:

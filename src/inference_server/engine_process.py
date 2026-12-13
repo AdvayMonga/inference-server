@@ -9,9 +9,11 @@ write into an outbox; each evict pass (the scheduler hands a step's tokens over 
 API side: `EngineClient`, with the scheduler calls the HTTP routes use (enqueue, submit, stats, stop) and a
 `backend` that forwards logprob scoring and prefix cache stats.
 
-Messages API -> engine: ("submit", rid, fields), ("cancel", rid), ("score", qid, token_ids, k), ("stop",).
+Messages API -> engine: ("submit", rid, fields), ("cancel", rid), ("score", qid, token_ids, k), ("set", qid, values),
+("stop",).
 Engine -> API: ("ready",), ("tokens", [(rid, item)]) with item a token id, ("meta", cache_hit_tokens),
-("error", kind, text) or None (end of stream), ("stats", stats, prefix_cache_stats), ("score", qid, result)."""
+("error", kind, text) or None (end of stream), ("stats", stats, prefix_cache_stats), ("score", qid, result) (also the
+answer to "set")."""
 
 from __future__ import annotations
 
@@ -151,6 +153,13 @@ def _engine_main(conn, factory: str | None) -> None:
                 req.cancelled = True
         elif kind == "score":
             threading.Thread(target=score, args=msg[1:], daemon=True).start()
+        elif kind == "set":
+            try:
+                result = sched.set_live(msg[2])
+            except ValueError as e:
+                result = e
+            with lock:
+                conn.send(("score", msg[1], result))
         elif kind == "stop":
             stop.set()
             sched._stop_event.set()
@@ -169,15 +178,7 @@ class _BackendProxy:
         self.prefix_cache = _PrefixCacheProxy(client)
 
     def score_logprobs(self, token_ids, k):
-        qid = next(self.client._ids)
-        ev, box = threading.Event(), {}
-        self.client._scores[qid] = (ev, box)
-        self.client._send(("score", qid, token_ids, k))
-        ev.wait()
-        result = box["result"]
-        if isinstance(result, BaseException):
-            raise result
-        return result
+        return self.client._ask("score", token_ids, k)
 
 
 class _PrefixCacheProxy:
@@ -247,7 +248,22 @@ class EngineClient:
     def stats(self) -> dict:
         return dict(self._stats)
 
+    def set_live(self, values: dict) -> dict:
+        """The scheduler's set_live, in the engine process (blocks: call from an executor thread)."""
+        return self._ask("set", values)
+
     # plumbing
+    def _ask(self, kind: str, *args):
+        """Send one question and wait for the engine's answer; an exception answer is raised here."""
+        qid = next(self._ids)
+        ev, box = threading.Event(), {}
+        self._scores[qid] = (ev, box)
+        self._send((kind, qid, *args))
+        ev.wait()
+        if isinstance(box["result"], BaseException):
+            raise box["result"]
+        return box["result"]
+
     def _send(self, msg) -> None:
         with self._send_lock:
             self._conn.send(msg)

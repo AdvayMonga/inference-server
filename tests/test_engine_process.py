@@ -68,6 +68,13 @@ async def test_engine_in_a_child_process_serves_streams_results_rejections_cance
 
         scored = await loop.run_in_executor(None, client.backend.score_logprobs, [5, 6, 7], 2)
         assert scored == [{5: -1.0}, {6: -1.0}]
+        live = await loop.run_in_executor(None, client.set_live, {"max_batch_size": 2, "prefill_step_tokens": 64})
+        assert live == {"max_batch_size": 2, "prefill_step_tokens": 64, "prefill_step_rows": 2**31}
+        with pytest.raises(ValueError, match="above the 8"):           # refused whole: nothing changed
+            await loop.run_in_executor(None, client.set_live, {"prefill_step_rows": 4, "max_batch_size": 9})
+        assert (await loop.run_in_executor(None, client.set_live, {}))["prefill_step_rows"] == 2**31
+        after = ScheduledRequest(token_ids=[1, 2, 3], max_tokens=4, session_id="e", future=loop.create_future())
+        assert len(await asyncio.wait_for(client.submit(after), 20)) == 4      # still serving at the new settings
         await asyncio.sleep(0.7)
         assert client.stats().get("total_completed", 0) >= 2
     finally:
